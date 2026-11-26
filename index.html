@@ -102,6 +102,11 @@
     .choices.done .choice:not(.picked) { opacity: .45; }
     .choice.picked { border-color: var(--primary); background: var(--primary-soft); color: var(--primary); }
     .choice.picked .chev { color: var(--primary); }
+    .back-btn { margin-top: 10px; border: 0; background: transparent; color: var(--text-3); font-size: 13.5px; font-weight: 600; padding: 6px 8px 6px 2px; border-radius: 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 2px; }
+    .back-btn svg { width: 16px; height: 16px; }
+    .back-btn:hover:not(:disabled) { color: var(--primary); background: var(--primary-soft); }
+    .back-btn:disabled { opacity: .4; cursor: default; }
+    .msg.bot.left .choice:not(.picked) { opacity: .45; }
     .scope-docs, .examples { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
     .scope-docs .label, .examples .label { font-size: 12px; font-weight: 600; color: var(--text-3); margin-bottom: 8px; }
     .sd { display: flex; gap: 8px; align-items: flex-start; background: var(--fill); border-radius: 10px; padding: 8px 10px; font-size: 13px; font-weight: 600; color: var(--text-2); line-height: 1.45; }
@@ -150,6 +155,16 @@
     .card td { white-space: normal; min-width: 72px; word-break: keep-all; }
     .card th { background: var(--fill); font-weight: 700; color: var(--text-2); font-size: 13px; }
     .card tbody tr:last-child td { border-bottom: 0; }
+    .card figure.shot { margin: 6px 0 12px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--fill); }
+    .card figure.shot img { display: block; width: 100%; height: auto; cursor: zoom-in; }
+    .card figure.shot .ph { padding: 18px; font-size: 13px; color: var(--text-3); text-align: center; }
+    .card li figure.shot { margin: 8px 0 10px; }
+    .shots { margin-top: 10px; }
+    .shots summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--primary); list-style: none; display: inline-flex; align-items: center; gap: 4px; padding: 6px 10px; border-radius: 10px; background: var(--primary-soft); }
+    .shots summary::-webkit-details-marker { display: none; }
+    .shots .shot-grid { display: grid; gap: 8px; margin-top: 10px; }
+    .lightbox { position: fixed; inset: 0; z-index: 30; background: rgba(15, 18, 24, .86); display: flex; align-items: center; justify-content: center; padding: 16px; cursor: zoom-out; animation: fade .15s both; }
+    .lightbox img { max-width: 100%; max-height: 100%; border-radius: 8px; background: #fff; }
     .card code { background: var(--fill); padding: 1px 6px; border-radius: 6px; font-size: .92em; }
     .sources { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
     .sources .label { font-size: 12px; font-weight: 600; color: var(--text-3); margin-bottom: 8px; }
@@ -345,7 +360,9 @@
       if (IN_GAS) {
         return new Promise(function (resolve, reject) {
           var r = google.script.run.withSuccessHandler(resolve).withFailureHandler(reject);
-          if (action === 'config') r.getConfig(); else r.answerQuestion(data.question, data.accessCode, data.scope || null, data.history || []);
+          if (action === 'config') r.getConfig();
+          else if (action === 'image') r.getImage(data.id, data.accessCode);
+          else r.answerQuestion(data.question, data.accessCode, data.scope || null, data.history || []);
         });
       }
       if (!API_URL || API_URL.indexOf('여기에') >= 0) return Promise.reject(new Error('NO_API_URL'));
@@ -376,12 +393,26 @@
       scrollDown();
       return d;
     }
-    function addChoices(text, nodes, path) {
-      var d = botMsg('<p class="g-ask">' + esc(text) + '</p><div class="choices">' + nodes.map(function (n, i) {
+    var ICON_BACK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>';
+    var BACK_BTN = '<button type="button" class="back-btn">' + ICON_BACK + '이전 단계로</button>';
+    // 이전 단계로: 지금 카드의 버튼을 잠그고, 한 단계 위의 고르기를 다시 보여 줍니다.
+    function goBack(card, target) {
+      if (waiting || !target) return;
+      card.querySelectorAll('button').forEach(function (x) { x.disabled = true; });
+      card.classList.add('left');
+      guide.touched = true;
+      setScope(null);
+      addUser('이전 단계로');
+      addChoices(target);
+    }
+    // ctx = { text: 묻는 말, nodes: 고를 항목, path: 여기까지 고른 경로, back: 한 단계 위 ctx }
+    function addChoices(ctx) {
+      var nodes = ctx.nodes;
+      var d = botMsg('<p class="g-ask">' + esc(ctx.text) + '</p><div class="choices">' + nodes.map(function (n, i) {
         var soon = n.ready === false;
         return '<button type="button" class="choice' + (soon ? ' soon' : '') + '" data-i="' + i + '"><span class="c-t">' + esc(n.name) + '</span>' +
           (soon ? '<span class="c-soon">준비 중</span>' : ICON_CHEV) + '</button>';
-      }).join('') + '</div>');
+      }).join('') + '</div>' + (ctx.back ? BACK_BTN : ''));
       d.classList.add('guide');
       var box = d.querySelector('.choices');
       box.addEventListener('click', function (e) {
@@ -389,26 +420,28 @@
         if (!b || waiting || box.classList.contains('done')) return;
         box.classList.add('done');
         b.classList.add('picked');
-        box.querySelectorAll('button').forEach(function (x) { x.disabled = true; });
+        d.querySelectorAll('button').forEach(function (x) { x.disabled = true; });
         guide.touched = true;
-        var n = nodes[Number(b.dataset.i)];
-        pick(n, path.concat([n.name]), nodes, path);
+        pick(nodes[Number(b.dataset.i)], ctx);
       });
+      var bb = d.querySelector('.back-btn');
+      if (bb) bb.addEventListener('click', function () { goBack(d, ctx.back); });
       return d;
     }
-    function pick(n, newPath, siblings, parentPath) {
+    function pick(n, ctx) {
+      var newPath = ctx.path.concat([n.name]);
       addUser(n.name);
       if (n.children && n.children.length) {
-        addChoices(n.ask || '어떤 내용이 궁금하신가요?', n.children, newPath);
+        addChoices({ text: n.ask || '어떤 내용이 궁금하신가요?', nodes: n.children, path: newPath, back: ctx });
       } else if (n.ready === false) {
         botMsg('<p>「' + esc(n.name) + '」 자료는 아직 준비 중이에요.</p>');
-        addChoices('다른 항목을 골라 주세요.', siblings, parentPath);
+        addChoices({ text: '다른 항목을 골라 주세요.', nodes: ctx.nodes, path: ctx.path, back: ctx.back });
       } else {
         setScope({ path: newPath, node: n });
-        addReady(n);
+        addReady(n, ctx);
       }
     }
-    function addReady(n) {
+    function addReady(n, ctx) {
       var titles = n.titles || [], ex = n.examples || [];
       var d = botMsg('<p><b>' + esc(n.name) + '</b>에 관해 궁금한 점을 편하게 물어보세요.</p>' +
         (titles.length ? '<div class="scope-docs"><div class="label">이 자료 안에서 답해 드려요</div>' + titles.map(function (t) {
@@ -416,10 +449,12 @@
         }).join('') + '</div>' : '') +
         (ex.length ? '<div class="examples"><div class="label">이렇게 물어볼 수 있어요</div>' + ex.map(function (q, i) {
           return '<button type="button" class="ex" data-i="' + i + '">' + ICON_Q + '<span>' + esc(q) + '</span></button>';
-        }).join('') + '</div>' : ''));
+        }).join('') + '</div>' : '') + BACK_BTN);
       d.addEventListener('click', function (e) {
         var b = e.target.closest('button.ex');
-        if (b) ask(ex[Number(b.dataset.i)]);
+        if (b && !b.disabled) ask(ex[Number(b.dataset.i)]);
+        // 마지막 항목에서 이전 단계로: 방금 고른 단계의 항목들을 다시 보여 줍니다.
+        if (e.target.closest('.back-btn')) goBack(d, ctx);
       });
       if (window.matchMedia && matchMedia('(pointer: fine)').matches) input.focus();
     }
@@ -432,7 +467,7 @@
     }
     function startGuide() {
       var m = menuData();
-      if (hasMenu()) addChoices(m.ask || '어느 쪽에 해당하시나요?', m.nodes, []);
+      if (hasMenu()) addChoices({ text: m.ask || '어느 쪽에 해당하시나요?', nodes: m.nodes, path: [], back: null });
     }
     // 새 설정이 오면, 아직 아무것도 고르지 않았을 때만 처음 질문을 다시 그립니다.
     function renderGuide(force) {
@@ -452,7 +487,8 @@
 
     // 지난번 설정을 먼저 보여 주고(빠른 첫 화면), 최신 설정을 받아 바꿉니다.
     init(cfg);
-    var CFG_KEY = 'scChatConfig';
+    // 같은 github.io 주소 아래에 챗봇이 여러 개 있어도 서로의 설정이 섞이지 않도록 챗봇(서버 주소)마다 따로 저장합니다.
+    var CFG_KEY = 'scChatConfig:' + (IN_GAS ? location.pathname : API_URL);
     try {
       var cached = JSON.parse(localStorage.getItem(CFG_KEY) || 'null');
       if (cached) init(cached);
@@ -552,25 +588,65 @@
       });
       return d;
     }
+    // ---------------------------------------------------------------- 답변 속 화면 그림
+    var shotCache = {};
+    function shotHtml(id, alt) {
+      return '<figure class="shot" data-img="' + id + '"' + (alt ? ' data-alt="' + esc(alt) + '"' : '') + '><div class="ph">그림을 불러오는 중…</div></figure>';
+    }
+    function showShot(fig, src) {
+      var img = document.createElement('img');
+      img.src = src;
+      img.alt = fig.getAttribute('data-alt') || '화면 그림';
+      img.addEventListener('click', function () { openLightbox(src, img.alt); });
+      fig.innerHTML = '';
+      fig.appendChild(img);
+      fig.setAttribute('data-loaded', '1');
+    }
+    // 안 보이는(접힌) 그림은 펼칠 때 가져옵니다.
+    function loadShots(root) {
+      if (!root) return;
+      root.querySelectorAll('figure.shot[data-img]:not([data-loaded])').forEach(function (fig) {
+        if (fig.closest('details:not([open])')) return;
+        var id = fig.getAttribute('data-img');
+        fig.setAttribute('data-loaded', '0');
+        var done = function (src) { if (src) showShot(fig, src); else fig.innerHTML = '<div class="ph">그림을 불러오지 못했어요</div>'; };
+        if (shotCache[id]) { done(shotCache[id]); return; }
+        api('image', { id: id, accessCode: accessCode }).then(function (r) {
+          if (r && r.ok && /^image\//.test(r.mime)) { shotCache[id] = 'data:' + r.mime + ';base64,' + r.data; done(shotCache[id]); }
+          else done('');
+        }, function () { done(''); });
+      });
+    }
+    function openLightbox(src, alt) {
+      var lb = document.createElement('div');
+      lb.className = 'lightbox';
+      lb.innerHTML = '<img alt="">';
+      lb.firstChild.src = src;
+      lb.firstChild.alt = alt || '';
+      lb.addEventListener('click', function () { lb.remove(); });
+      document.body.appendChild(lb);
+    }
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') document.querySelectorAll('.lightbox').forEach(function (x) { x.remove(); }); });
+
     function stripSourceLine(text) {
       var lines = String(text || '').replace(/\s+$/, '').split('\n');
       while (lines.length && /^\s*(\*\*)?\s*(출처|참고\s*자료)\s*(\*\*)?\s*[:：]/.test(lines[lines.length - 1])) lines.pop();
       return lines.join('\n');
     }
     // 답변 + 근거 자료(파일명과 해당 부분 제목)
-    function fillBot(shell, answer, sources, refs) {
+    function fillBot(shell, answer, sources, refs, images) {
       if (!refs || !refs.length) refs = (sources || []).map(function (f) { return { file: f, sections: [] }; });
       var clean = refs.length ? stripSourceLine(answer) : answer;
       var html = '<div class="card">' + renderMarkdown(clean);
       if (refs.length) {
         html += '<div class="sources"><div class="label">근거 자료</div><ul class="refs">' + refs.map(function (r) {
-          return '<li class="ref">' + ICON_DOC + '<div><div class="ref-file">' + esc(refTitle(r)) + '</div>' +
-            (r.sections && r.sections.length ? '<div class="ref-sec">' + esc(r.sections.join(' · ')) + '</div>' : '') + '</div></li>';
+          return '<li class="ref">' + ICON_DOC + '<div><div class="ref-file">' + esc(refTitle(r)) + '</div></div></li>';
         }).join('') + '</ul></div>';
       }
       html += '</div><div class="tools"><button class="tool" type="button" data-copy>' + ICON_COPY + '복사</button></div>';
       shell.querySelector('.body').innerHTML = html;
-      var copyBody = clean + (refs.length ? '\n\n근거 자료: ' + refs.map(refTitle).join(', ') : '');
+      loadShots(shell.querySelector('.card'));
+      var copyBody = clean.replace(/\n?\[\[img:[A-Za-z0-9_-]+\]\]\n?/g, '\n') + (refs.length ? '\n\n근거 자료: ' + refs.map(refTitle).join(', ') : '');
       shell.querySelector('[data-copy]').addEventListener('click', function () { copyText(copyBody); });
     }
     function failBot(shell, message, question) {
@@ -600,7 +676,7 @@
       api('ask', { question: text, accessCode: accessCode, scope: scope ? scope.path : null, history: history.slice(-5) }).then(function (res) {
           setWaiting(false);
           if (res && res.ok) {
-            fillBot(shell, res.answer, res.sources, res.refs);
+            fillBot(shell, res.answer, res.sources, res.refs, res.images);
             history.push({ q: text, a: stripSourceLine(res.answer).slice(0, 800) });
             if (history.length > 5) history.shift();
             if (typeof res.remaining === 'number' && res.remaining <= 20) {
@@ -647,7 +723,7 @@
       var inline = function (s) {
         return s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '<code>$1</code>');
       };
-      var lines = esc(String(src || '').trim()).split('\n');
+      var lines = esc(String(src || '').trim().replace(/\[\[img:([A-Za-z0-9_-]+)\]\]/g, '\n[[img:$1]]\n').replace(/\n{3,}/g, '\n\n')).split('\n');
       var html = '', list = null, para = [];
       var flushPara = function () { if (para.length) { html += '<p>' + inline(para.join('<br>')) + '</p>'; para = []; } };
       var closeList = function () { if (list) { html += '</' + list + '>'; list = null; } };
@@ -667,10 +743,17 @@
             body.map(function (r) { return '<tr>' + tds(r, 'td') + '</tr>'; }).join('') + '</tbody></table></div>';
           continue;
         }
-        if (!line) { flushPara(); closeList(); continue; }
+        if (!line) { flushPara(); var nx = (lines[i + 1] || '').trim(); if (!(list && (/^(\d+[.)]|[-*•])\s+/.test(nx) || /^\[\[img:/.test(nx)))) closeList(); continue; }
         if ((m = line.match(/^#{1,6}\s+(.*)$/))) { flushPara(); closeList(); html += '<p class="h">' + inline(m[1]) + '</p>'; continue; }
         if ((m = line.match(/^[-*•]\s+(.*)$/))) { flushPara(); if (list !== 'ul') { closeList(); html += '<ul>'; list = 'ul'; } html += '<li>' + inline(m[1]) + '</li>'; continue; }
-        if ((m = line.match(/^\d+[.)]\s+(.*)$/))) { flushPara(); if (list !== 'ol') { closeList(); html += '<ol>'; list = 'ol'; } html += '<li>' + inline(m[1]) + '</li>'; continue; }
+        // 화면 그림: 목록 안이면 그 항목 안에 넣어 번호가 끊기지 않게 합니다.
+        if ((m = line.match(/^\[\[img:([A-Za-z0-9_-]+)\]\]$/))) {
+        flushPara();
+        var fig = '<figure class="shot" data-img="' + m[1] + '"><div class="ph">그림을 불러오는 중…</div></figure>';
+        if (list && /<\/li>$/.test(html)) html = html.replace(/<\/li>$/, fig + '</li>'); else html += fig;
+        continue;
+        }
+        if ((m = line.match(/^(\d+)[.)]\s+(.*)$/))) { flushPara(); if (list !== 'ol') { closeList(); html += '<ol' + (m[1] !== '1' ? ' start="' + Number(m[1]) + '"' : '') + '>'; list = 'ol'; } html += '<li>' + inline(m[2]) + '</li>'; continue; }
         closeList();
         para.push(line);
       }
