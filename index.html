@@ -183,6 +183,10 @@
     .tool { border: 0; background: transparent; color: var(--text-3); font-size: 12.5px; font-weight: 500; padding: 4px 8px; border-radius: 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
     .tool:hover { background: #e5e8eb; color: var(--text-2); }
     .tool svg { width: 14px; height: 14px; }
+    .tool-sep { width: 1px; height: 14px; background: var(--line); align-self: center; margin: 0 4px; }
+    .tools[data-rated] .fb:not(.on) { opacity: .35; cursor: default; }
+    .tools[data-rated] .fb:not(.on):hover { background: transparent; color: var(--text-3); }
+    .tool.fb.on { color: var(--primary); background: var(--primary-soft); }
 
     .typing { display: inline-flex; align-items: center; gap: 10px; color: var(--text-3); font-size: 14.5px; }
     .dots { display: inline-flex; gap: 4px; }
@@ -419,6 +423,8 @@
     var ICON_DOC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>';
     var ICON_Q = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>';
     var ICON_CHEV = '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>';
+    var ICON_UP = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v11H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z"/><path d="M7 10l4-7a2.5 2.5 0 0 1 3 2.6L13.4 9H19a2 2 0 0 1 2 2.3l-1.3 7.5A2.5 2.5 0 0 1 17.2 21H7"/></svg>';
+    var ICON_DOWN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 14V3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1z"/><path d="M17 14l-4 7a2.5 2.5 0 0 1-3-2.6l.6-3.4H5a2 2 0 0 1-2-2.3l1.3-7.5A2.5 2.5 0 0 1 6.8 3H17"/></svg>';
     var ICON_COPY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg>';
     document.querySelectorAll('[data-avatar]').forEach(function (el) { el.innerHTML = AVATAR; });
 
@@ -427,7 +433,7 @@
     };
     var accessCode = '';
     var waiting = false;
-    var pendingQuestion = null;
+    var pendingQuestion = null, pendingHow = '';
     var input = $('q'), sendBtn = $('send');
 
     function esc(s) {
@@ -452,7 +458,8 @@
           var r = google.script.run.withSuccessHandler(resolve).withFailureHandler(reject);
           if (action === 'config') r.getConfig();
           else if (action === 'image') r.getImage(data.id, data.accessCode);
-          else r.answerQuestion(data.question, data.accessCode, data.scope || null, data.history || []);
+          else if (action === 'stats') r.logStats(data);
+          else r.answerQuestion(data.question, data.accessCode, data.scope || null, data.history || [], data.meta || null);
         });
       }
       if (!API_URL || API_URL.indexOf('여기에') >= 0) return Promise.reject(new Error('NO_API_URL'));
@@ -460,6 +467,41 @@
       return fetch(API_URL, { method: 'POST', body: JSON.stringify(Object.assign({ action: action }, data || {})) })
         .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
     }
+
+    // ---------------------------------------------------------------- 사용 통계 (익명)
+    // 이름·이메일 같은 개인정보는 보내지 않고, 이 브라우저에서 만든 무작위 번호만 써요.
+    var stats = (function () {
+      var rand = function () { return Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 4); };
+      var vid = '', first = 0, sess = null, IDLE = 30 * 60000;
+      try { vid = localStorage.getItem('scVid') || ''; } catch (e) { vid = ''; }
+      if (!/^[a-z0-9]{4,24}$/.test(vid)) { vid = rand(); first = 1; try { localStorage.setItem('scVid', vid); } catch (e) { /* 무시 */ } }
+      try { sess = JSON.parse(sessionStorage.getItem('scSess') || 'null'); } catch (e) { sess = null; }
+      var ua = navigator.userAgent || '';
+      var dev = /iPad|Tablet/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? '태블릿' : /Mobi|Android|iPhone|iPod/i.test(ua) ? '모바일' : 'PC';
+      var framed = false; try { framed = window.self !== window.top; } catch (e) { framed = true; }
+      var entry = IN_GAS ? 'GAS 주소' : framed ? '홈페이지 삽입' : '웹 주소';
+      function save() { try { sessionStorage.setItem('scSess', JSON.stringify(sess)); } catch (e) { /* 무시 */ } }
+      function send(data) {
+        data.meta = data.meta || base();
+        api('stats', data).catch(function () { /* 기록 실패는 무시 */ });
+      }
+      function base() { return { vid: vid, sid: sess ? sess.id : '', turn: sess ? sess.n : 0, dev: dev, entry: entry, sw: window.innerWidth || 0, first: first }; }
+      // 30분 넘게 쓰지 않았으면 새 접속으로 셉니다.
+      function touch() {
+        var now = Date.now();
+        if (!sess || !/^[a-z0-9]{4,24}$/.test(sess.id || '') || now - (sess.t || 0) > IDLE) {
+          sess = { id: rand(), t: now, n: 0 };
+          save();
+          send({ type: 'visit' });
+          first = 0;
+        }
+        sess.t = now; save();
+      }
+      return {
+        touch: touch, send: send,
+        meta: function (how, isQuestion) { touch(); if (isQuestion) { sess.n++; save(); } var m = base(); m.how = how; return m; }
+      };
+    })();
 
     // ---------------------------------------------------------------- 분류 고르기
     // 챗봇이 "어느 쪽에 해당하시나요?"처럼 묻고, 버튼으로 고르면 다음 단계를 묻습니다.
@@ -544,7 +586,7 @@
         }).join('') + '</div>' : '') + BACK_BTN);
       d.addEventListener('click', function (e) {
         var b = e.target.closest('button.ex');
-        if (b && !b.disabled) ask(ex[Number(b.dataset.i)]);
+        if (b && !b.disabled) ask(ex[Number(b.dataset.i)], '예시 질문');
         // 마지막 항목에서 이전 단계로: 방금 고른 단계의 항목들을 다시 보여 줍니다.
         if (e.target.closest('.back-btn')) goBack(d, ctx);
       });
@@ -585,6 +627,7 @@
       var cached = JSON.parse(localStorage.getItem(CFG_KEY) || 'null');
       if (cached) init(cached);
     } catch (e) { /* 저장소를 못 쓰는 환경 */ }
+    stats.touch();
     api('config').then(function (c) {
       init(c);
       try { localStorage.setItem(CFG_KEY, JSON.stringify(c)); } catch (e) { /* 무시 */ }
@@ -606,12 +649,13 @@
       $('welcomeSub').innerHTML = hasMenu()
         ? '해당하는 항목을 차례로 고르면<br>그 자료 안에서 정확하게 답해 드려요.'
         : '등록된 자료에서 찾아 답해 드려요.';
+      $('foot').textContent = '중요한 내용은 원문 자료로 한 번 더 확인해 주세요.' + (cfg.statsNotice ? ' 질문은 서비스 개선·연구를 위해 익명으로 기록돼요.' : '');
       renderGuide(false);
       if (cfg.requireCode && !accessCode && $('gate').classList.contains('hidden')) openGate();
     }
     $('suggest').addEventListener('click', function (e) {
       var b = e.target.closest('button[data-i]');
-      if (b) ask(cfg.suggestions[Number(b.dataset.i)]);
+      if (b) ask(cfg.suggestions[Number(b.dataset.i)], '추천 질문');
     });
 
     // ---------------------------------------------------------------- 접속 코드
@@ -626,7 +670,7 @@
       if (!v) { $('gateErr').textContent = '접속 코드를 입력해 주세요.'; return; }
       accessCode = v;
       $('gate').classList.add('hidden');
-      if (pendingQuestion) { var q = pendingQuestion; pendingQuestion = null; ask(q); }
+      if (pendingQuestion) { var q = pendingQuestion; pendingQuestion = null; ask(q, pendingHow); }
       else input.focus();
     });
 
@@ -726,7 +770,7 @@
       return lines.join('\n');
     }
     // 답변 + 근거 자료(파일명과 해당 부분 제목)
-    function fillBot(shell, answer, sources, refs, images) {
+    function fillBot(shell, answer, sources, refs, images, logId) {
       if (!refs || !refs.length) refs = (sources || []).map(function (f) { return { file: f, sections: [] }; });
       var clean = refs.length ? stripSourceLine(answer) : answer;
       var html = '<div class="card">' + renderMarkdown(clean);
@@ -735,11 +779,21 @@
           return '<li class="ref">' + ICON_DOC + '<div><div class="ref-file">' + esc(refTitle(r)) + '</div></div></li>';
         }).join('') + '</ul></div>';
       }
-      html += '</div><div class="tools"><button class="tool" type="button" data-copy>' + ICON_COPY + '복사</button></div>';
+      html += '</div><div class="tools"><button class="tool" type="button" data-copy>' + ICON_COPY + '복사</button>' +
+        (logId ? '<span class="tool-sep"></span><button class="tool fb" type="button" data-fb="up" title="도움이 됐어요">' + ICON_UP + '도움돼요</button><button class="tool fb" type="button" data-fb="down" title="아쉬워요">' + ICON_DOWN + '아쉬워요</button>' : '') + '</div>';
       shell.querySelector('.body').innerHTML = html;
       loadShots(shell.querySelector('.card'));
       var copyBody = clean.replace(/\n?\[\[img:[A-Za-z0-9_-]+\]\]\n?/g, '\n') + (refs.length ? '\n\n근거 자료: ' + refs.map(refTitle).join(', ') : '');
       shell.querySelector('[data-copy]').addEventListener('click', function () { copyText(copyBody); });
+      shell.querySelectorAll('[data-fb]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          if (b.parentNode.getAttribute('data-rated')) return;
+          b.parentNode.setAttribute('data-rated', '1');
+          b.classList.add('on');
+          stats.send({ type: 'fb', id: logId, v: b.getAttribute('data-fb') });
+          toast('의견 고마워요! 더 나은 답을 만드는 데 쓸게요');
+        });
+      });
     }
     function failBot(shell, message, question) {
       shell.querySelector('.body').innerHTML = '<div class="card err">' + esc(message) + '<br><button class="retry" type="button">다시 시도</button></div>';
@@ -748,27 +802,29 @@
         shell.remove();
         var last = $('messages').lastElementChild;
         if (last && last.classList.contains('user')) last.remove();
-        ask(question);
+        ask(question, '다시 시도');
       });
     }
     function setWaiting(on) {
       waiting = on;
       sendBtn.disabled = on || !input.value.trim();
     }
-    function ask(text) {
+    function ask(text, how) {
       text = String(text || '').trim();
       if (!text || waiting) return;
-      if (cfg.requireCode && !accessCode) { pendingQuestion = text; openGate(); return; }
+      how = how || '직접 입력';
+      if (cfg.requireCode && !accessCode) { pendingQuestion = text; pendingHow = how; openGate(); return; }
       if (!hasMenu()) $('welcome').classList.add('hidden');
       guide.touched = true;
       addUser(text);
       var shell = addBotShell();
       scrollDown();
       setWaiting(true);
-      api('ask', { question: text, accessCode: accessCode, scope: scope ? scope.path : null, history: history.slice(-5) }).then(function (res) {
+      api('ask', { question: text, accessCode: accessCode, scope: scope ? scope.path : null, history: history.slice(-5), meta: stats.meta(how, true) }).then(function (res) {
           setWaiting(false);
           if (res && res.ok) {
-            fillBot(shell, res.answer, res.sources, res.refs, res.images);
+            fillBot(shell, res.answer, res.sources, res.refs, res.images, res.logId);
+            if (res.flush) stats.send({ type: 'flush' });
             history.push({ q: text, a: stripSourceLine(res.answer).slice(0, 800) });
             if (history.length > 5) history.shift();
             if (typeof res.remaining === 'number' && res.remaining <= 20) {
@@ -781,7 +837,7 @@
               shell.remove();
               var last = $('messages').lastElementChild;
               if (last && last.classList.contains('user')) last.remove();
-              pendingQuestion = text;
+              pendingQuestion = text; pendingHow = how;
               openGate(true);
             } else {
               failBot(shell, msg, text);
